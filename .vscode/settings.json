@@ -1,0 +1,15 @@
+{
+  "idf.currentSetup": "/Users/ashvinp/esp/v5.2.2/esp-idf",
+  "idf.openOcdConfigs": [
+    "board/esp-wroom-32.cfg"
+],
+  "idf.customExtraVars": {},
+  "clangd.path": "/Users/ashvinp/.espressif/tools/esp-clang/16.0.1-fe4f10a809/esp-clang/bin/clangd",
+  "clangd.arguments": [
+    "--background-index",
+    "--query-driver=**",
+    "--compile-commands-dir=/private/var/www/ESP-Quadcopter/build"
+  ],
+  "idf.port": "/dev/tty.usbserial-0001",
+  "idf.flashType": "UART"
+}
