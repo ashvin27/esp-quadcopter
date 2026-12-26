@@ -24,8 +24,21 @@
 // Console control is only for a secured, propeller-free bench test.
 #define BENCH_THROTTLE_LIMIT 0.80f
 
-// Temporary one-motor diagnostic. Set to 0 after the ESC/motor is verified.
-#define ENABLE_STARTUP_MOTOR_TEST 0
-#define STARTUP_TEST_ARM_DELAY_MS 5000
-#define STARTUP_TEST_RUN_MS       2000
-#define STARTUP_TEST_THROTTLE     0.15f
+// Arming is refused unless the commanded throttle is at or below this.
+#define ARM_THROTTLE_MAX 0.001f
+
+// Phone link (Phase 1). The SoftAP serves the web app at 192.168.4.1.
+// Change the password before using the quad anywhere other people can join.
+#define WIFI_AP_SSID            "ESP-Quad"
+#define WIFI_AP_PASSWORD        "quadcopter"
+#define WIFI_AP_CHANNEL         6
+#define WIFI_AP_MAX_CONNECTIONS 2
+
+// Phone failsafe: no valid packet for this long while armed -> FAILSAFE.
+#define LINK_TIMEOUT_MS 500
+
+// Single-motor test from the phone, only while armed with throttle at 0.
+#define MOTOR_TEST_LIMIT 0.15f
+
+#define TELEMETRY_PERIOD_MS 100
+#define WS_MAX_FRAME_BYTES  256

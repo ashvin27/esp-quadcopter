@@ -6,19 +6,23 @@
 
 #include "board_config.h"
 #include "driver/gpio.h"
-#include "driver/i2c_master.h"
 #include "driver/uart.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "flight_state.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "i2c_bus.h"
 #include "motor_controller.h"
+#include "wifi_link.h"
 
 static const char *TAG = "flight";
-static motor_controller_t motors;
-static float bench_throttle;
-static int64_t last_command_ms;
+
+static void read_snapshot(flight_snapshot_t *snapshot)
+{
+    flight_state_update(esp_timer_get_time(), snapshot);
+}
 
 static void print_help(void)
 {
@@ -29,9 +33,56 @@ static void print_help(void)
 
 static void print_status(void)
 {
-    printf("state=%s throttle=%.1f%% timeout=%dms\n",
-           motors.armed ? "ARMED" : "DISARMED", bench_throttle * 100.0f,
-           COMMAND_TIMEOUT_MS);
+    flight_snapshot_t snapshot;
+    read_snapshot(&snapshot);
+    printf("state=%s owner=%s failsafe=%s throttle=%.1f%% timeout=%dms\n",
+           flight_state_name(snapshot.state),
+           flight_state_source_name(snapshot.owner),
+           flight_state_failsafe_name(snapshot.failsafe_reason),
+           snapshot.command.throttle * 100.0f, COMMAND_TIMEOUT_MS);
+}
+
+static void handle_arm(void)
+{
+    if (flight_state_request_arm(FLIGHT_SOURCE_SERIAL) == ESP_OK) {
+        printf("ARMED: send a command at least once every five seconds\n");
+        return;
+    }
+    flight_snapshot_t snapshot;
+    read_snapshot(&snapshot);
+    if (snapshot.state == FLIGHT_STATE_ARMED) {
+        printf("Already ARMED\n");
+    } else {
+        printf("Arm rejected: set THROTTLE 0 first\n");
+    }
+}
+
+static void handle_throttle(const char *argument)
+{
+    char *parse_end = NULL;
+    const float percent = strtof(argument, &parse_end);
+    while (parse_end != NULL && isspace((unsigned char)*parse_end)) {
+        ++parse_end;
+    }
+    const float requested = percent / 100.0f;
+    if (parse_end == argument || (parse_end != NULL && *parse_end != '\0') ||
+        !isfinite(requested) || requested < 0.0f ||
+        requested > BENCH_THROTTLE_LIMIT) {
+        printf("Rejected: enter 0-%.0f percent\n", BENCH_THROTTLE_LIMIT * 100.0f);
+        return;
+    }
+
+    flight_command_t command = flight_state_idle_command();
+    command.throttle = requested;
+    const esp_err_t result =
+        flight_state_submit_command(FLIGHT_SOURCE_SERIAL, &command);
+    if (result == ESP_ERR_INVALID_STATE) {
+        printf("Rejected: another link has control\n");
+    } else if (result != ESP_OK) {
+        printf("Rejected: enter 0-%.0f percent\n", BENCH_THROTTLE_LIMIT * 100.0f);
+    } else {
+        printf("throttle=%.1f%%\n", requested * 100.0f);
+    }
 }
 
 static void handle_command(char *command)
@@ -47,45 +98,35 @@ static void handle_command(char *command)
         *--end = '\0';
     }
 
+    if (*command == '\0') {
+        return;
+    }
+    const bool recognised = strcmp(command, "HELP") == 0 ||
+                            strcmp(command, "STATUS") == 0 ||
+                            strcmp(command, "DISARM") == 0 ||
+                            strcmp(command, "ARM") == 0 ||
+                            strncmp(command, "THROTTLE ", 9) == 0;
+    if (!recognised) {
+        printf("Unknown command\n");
+        print_help();
+        return;
+    }
+
+    // Any recognised command keeps the serial link alive.
+    flight_state_note_link(FLIGHT_SOURCE_SERIAL);
+
     if (strcmp(command, "HELP") == 0) {
         print_help();
     } else if (strcmp(command, "STATUS") == 0) {
         print_status();
     } else if (strcmp(command, "DISARM") == 0) {
-        bench_throttle = 0.0f;
-        ESP_ERROR_CHECK(motor_controller_disarm(&motors));
+        flight_state_request_disarm(FLIGHT_SOURCE_SERIAL);
         printf("DISARMED\n");
     } else if (strcmp(command, "ARM") == 0) {
-        if (!motor_controller_arm(&motors, bench_throttle)) {
-            printf("Arm rejected: set THROTTLE 0 first\n");
-            return;
-        }
-        printf("ARMED: send a command at least once every five seconds\n");
-    } else if (strncmp(command, "THROTTLE ", 9) == 0) {
-        char *parse_end = NULL;
-        const float percent = strtof(command + 9, &parse_end);
-        while (parse_end != NULL && isspace((unsigned char)*parse_end)) {
-            ++parse_end;
-        }
-        const float requested = percent / 100.0f;
-        if (parse_end == command + 9 || (parse_end != NULL && *parse_end != '\0') ||
-            !isfinite(requested) || requested < 0.0f ||
-            requested > BENCH_THROTTLE_LIMIT) {
-            printf("Rejected: enter 0-%.0f percent\n",
-                   BENCH_THROTTLE_LIMIT * 100.0f);
-            return;
-        }
-        bench_throttle = requested;
-        printf("throttle=%.1f%%\n", bench_throttle * 100.0f);
-    } else if (*command != '\0') {
-        printf("Unknown command\n");
-        print_help();
-        return;
+        handle_arm();
     } else {
-        return;
+        handle_throttle(command + 9);
     }
-
-    last_command_ms = esp_timer_get_time() / 1000;
 }
 
 static void console_task(void *context)
@@ -110,65 +151,91 @@ static void console_task(void *context)
     }
 }
 
-static void control_task(void *context)
+// Forces the outputs to minimum pulse. Never aborts: logs on failure.
+static void disarm_outputs(motor_controller_t *motors)
 {
-    (void)context;
-    TickType_t next_wake = xTaskGetTickCount();
-    const TickType_t period = pdMS_TO_TICKS(1000 / CONTROL_LOOP_FREQUENCY_HZ);
-
-    while (true) {
-        const int64_t now_ms = esp_timer_get_time() / 1000;
-        if (motors.armed && now_ms - last_command_ms > COMMAND_TIMEOUT_MS) {
-            bench_throttle = 0.0f;
-            ESP_ERROR_CHECK(motor_controller_disarm(&motors));
-            ESP_LOGW(TAG, "Failsafe: command timeout, motors disarmed");
-        }
-
-        // Placeholder until IMU sampling, receiver input, and PID control exist.
-        const float outputs[MOTOR_COUNT] = {
-            bench_throttle, bench_throttle, bench_throttle, bench_throttle};
-        ESP_ERROR_CHECK(motor_controller_write(&motors, outputs));
-        gpio_set_level(STATUS_LED_GPIO, motors.armed);
-        xTaskDelayUntil(&next_wake, period);
+    const esp_err_t result = motor_controller_disarm(motors);
+    if (result != ESP_OK) {
+        ESP_LOGE(TAG, "Disarm write failed: %s", esp_err_to_name(result));
     }
 }
 
-static void init_i2c(void)
+static void enter_output_failsafe(motor_controller_t *motors, const char *what,
+                                  esp_err_t result)
 {
-    const i2c_master_bus_config_t config = {
-        .i2c_port = I2C_NUM_0,
-        .sda_io_num = IMU_I2C_SDA_GPIO,
-        .scl_io_num = IMU_I2C_SCL_GPIO,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .glitch_ignore_cnt = 7,
-        .flags.enable_internal_pullup = true,
-    };
-    i2c_master_bus_handle_t bus = NULL;
-    ESP_ERROR_CHECK(i2c_new_master_bus(&config, &bus));
-    (void)bus;  // Retained by the driver; an IMU module will own this later.
+    ESP_LOGE(TAG, "Failsafe: %s (%s), motors disarmed", what,
+             esp_err_to_name(result));
+    flight_state_trigger_failsafe(FLIGHT_FAILSAFE_OUTPUT_ERROR);
+    disarm_outputs(motors);
 }
 
-static void run_startup_motor_test(void)
+// The only task that calls motor_controller_*.
+static void control_task(void *context)
 {
-#if ENABLE_STARTUP_MOTOR_TEST
-    ESP_LOGW(TAG, "STARTUP TEST ENABLED: GPIO19 motor will run; propeller must be removed");
-    ESP_LOGI(TAG, "Sending minimum throttle for %d ms so the ESC can arm",
-             STARTUP_TEST_ARM_DELAY_MS);
-    vTaskDelay(pdMS_TO_TICKS(STARTUP_TEST_ARM_DELAY_MS));
+    (void)context;
+    static motor_controller_t motors;
+    const esp_err_t init_result = motor_controller_init(&motors);
+    if (init_result != ESP_OK) {
+        // Boot-time failure while disarmed: reboot rather than run blind.
+        ESP_LOGE(TAG, "Motor init failed: %s", esp_err_to_name(init_result));
+        abort();
+    }
 
-    ESP_ERROR_CHECK(motor_controller_arm(&motors, 0.0f) ? ESP_OK : ESP_FAIL);
-    const float outputs[MOTOR_COUNT] = {
-        STARTUP_TEST_THROTTLE, 0.0f, 0.0f, 0.0f};
-    ESP_LOGW(TAG, "Testing GPIO19 motor at %.0f%% for %d ms",
-             STARTUP_TEST_THROTTLE * 100.0f, STARTUP_TEST_RUN_MS);
-    ESP_ERROR_CHECK(motor_controller_write(&motors, outputs));
-    gpio_set_level(STATUS_LED_GPIO, 1);
-    vTaskDelay(pdMS_TO_TICKS(STARTUP_TEST_RUN_MS));
+    TickType_t next_wake = xTaskGetTickCount();
+    const TickType_t period = pdMS_TO_TICKS(1000 / CONTROL_LOOP_FREQUENCY_HZ);
+    flight_arming_state_t previous_state = FLIGHT_STATE_DISARMED;
 
-    ESP_ERROR_CHECK(motor_controller_disarm(&motors));
-    gpio_set_level(STATUS_LED_GPIO, 0);
-    ESP_LOGW(TAG, "Startup motor test complete; outputs disarmed");
-#endif
+    while (true) {
+        flight_snapshot_t snapshot;
+        flight_state_update(esp_timer_get_time(), &snapshot);
+
+        // Output errors are logged where they happen (enter_output_failsafe).
+        if (previous_state == FLIGHT_STATE_ARMED &&
+            snapshot.state == FLIGHT_STATE_FAILSAFE &&
+            snapshot.failsafe_reason != FLIGHT_FAILSAFE_OUTPUT_ERROR) {
+            ESP_LOGW(TAG, "Failsafe: %s, motors disarmed",
+                     flight_state_failsafe_name(snapshot.failsafe_reason));
+        }
+        previous_state = snapshot.state;
+
+        if (snapshot.state == FLIGHT_STATE_ARMED) {
+            if (!motors.armed &&
+                !motor_controller_arm(&motors, snapshot.command.throttle)) {
+                enter_output_failsafe(&motors, "arm rejected by motor controller",
+                                      ESP_ERR_INVALID_STATE);
+                previous_state = FLIGHT_STATE_FAILSAFE;
+            }
+        } else if (motors.armed) {
+            disarm_outputs(&motors);
+        }
+
+        // Placeholder until IMU sampling and PID control exist: the throttle
+        // goes to all four motors, or a single-motor test at throttle 0.
+        float outputs[MOTOR_COUNT] = {0};
+        if (motors.armed) {
+            const flight_command_t *command = &snapshot.command;
+            if (command->test_motor >= 0 && command->test_motor < MOTOR_COUNT) {
+                const float value = command->test_value;
+                outputs[command->test_motor] =
+                    (isfinite(value) && value > 0.0f)
+                        ? fminf(value, MOTOR_TEST_LIMIT)
+                        : 0.0f;
+            } else {
+                for (size_t index = 0; index < MOTOR_COUNT; ++index) {
+                    outputs[index] = command->throttle;
+                }
+            }
+        }
+        const esp_err_t result = motor_controller_write(&motors, outputs);
+        if (result != ESP_OK) {
+            enter_output_failsafe(&motors, "motor write error", result);
+            previous_state = FLIGHT_STATE_FAILSAFE;
+        }
+        flight_state_publish_outputs(motors.outputs);
+
+        gpio_set_level(STATUS_LED_GPIO, motors.armed);
+        xTaskDelayUntil(&next_wake, period);
+    }
 }
 
 void app_main(void)
@@ -184,15 +251,19 @@ void app_main(void)
     gpio_set_level(STATUS_LED_GPIO, 0);
 
     ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0, 256, 0, 0, NULL, 0));
-    init_i2c();
-    ESP_ERROR_CHECK(motor_controller_init(&motors));
-    last_command_ms = esp_timer_get_time() / 1000;
+    ESP_ERROR_CHECK(i2c_bus_init());
+    ESP_ERROR_CHECK(flight_state_init());
 
     ESP_LOGW(TAG, "SAFE START: outputs disarmed; remove all propellers");
-    run_startup_motor_test();
-    last_command_ms = esp_timer_get_time() / 1000;
     print_help();
 
-    xTaskCreate(console_task, "console", 3072, NULL, 5, NULL);
     xTaskCreatePinnedToCore(control_task, "control", 3072, NULL, 10, NULL, 1);
+    xTaskCreate(console_task, "console", 3072, NULL, 5, NULL);
+
+    // Started after control_task so the ESCs see minimum pulses first.
+    // Without Wi-Fi the serial console still works as the backup link.
+    const esp_err_t wifi_result = wifi_link_start();
+    if (wifi_result != ESP_OK) {
+        ESP_LOGE(TAG, "Phone link unavailable: %s", esp_err_to_name(wifi_result));
+    }
 }

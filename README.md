@@ -80,12 +80,31 @@ A bare WROOM module additionally needs a stable regulated 3.3 V supply,
 decoupling, EN/boot circuitry, and a 3.3 V USB-to-UART adapter. A development
 board normally includes these components.
 
+## Phone control (props off)
+
+The ESP32 runs its own Wi-Fi network and serves the control page.
+
+1. Remove all propellers. Flash the firmware and power the board.
+2. On the phone, join the Wi-Fi network **`ESP-Quad`** (password `quadcopter`;
+   change `WIFI_AP_PASSWORD` in `main/board_config.h`). The phone may warn
+   that the network has no internet; stay connected.
+3. Open **http://192.168.4.1** and turn the phone sideways.
+4. Left stick: throttle (stays where you leave it) and yaw. Right stick: roll
+   and pitch (spring back). Full throttle is capped at 80% for bench tests.
+5. To arm, put the throttle at 0 and slide the ARM switch all the way. Slide it
+   back to disarm. **KILL** disarms at once.
+6. Motor test: arm with throttle at 0, pick M1–M4, set up to 15%, and hold the
+   button.
+
+The motors stop within 0.5 s if the page stops sending (screen locked, tab
+closed, Wi-Fi off, out of range). After a failsafe, set throttle to 0 and slide
+the ARM switch off and on again. Only one phone can be the pilot at a time; the
+serial console below keeps working as a backup.
+
 ## Propeller-free serial test
 
-The temporary startup diagnostic waits five seconds for the ESC to arm, runs
-only the GPIO19 motor at 15 percent for two seconds, and disarms. It is disabled
-after the successful motor test. For another propeller-free test, temporarily
-set `ENABLE_STARTUP_MOTOR_TEST` to `1` in `board_config.h`.
+Remove all propellers first. The firmware boots disarmed. The single-motor test
+is in the phone page's motor test panel.
 
 The monitor uses 115200 baud. Send newline-terminated commands:
 
@@ -101,10 +120,12 @@ Send `STATUS` or `THROTTLE` at least once every five seconds while armed or the 
 will disarm. The temporary console throttle cap is 80 percent in
 `board_config.h`; use it only with the propeller removed and the motor secured.
 
-## Next milestones
+## Roadmap and docs
 
-1. Select an IMU (such as ICM-42688, BMI270, or MPU6050) and add calibrated sampling.
-2. Add an attitude estimator and rate/attitude PID loops.
-3. Add CRSF or SBUS receiver input with independent link-loss failsafes.
-4. Add X-frame motor mixing, saturation handling, and motor direction setup.
-5. Add battery monitoring, logging, and extensive propeller-free validation.
+The project is built phase by phase, with phone (Wi-Fi web app) control as the
+first milestone:
+
+- [docs/ROADMAP.md](docs/ROADMAP.md): phases, tasks, and status
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): modules, tasks, arming, WebSocket protocol
+- [docs/HARDWARE.md](docs/HARDWARE.md): parts, pin map, wiring, ESC calibration
+- [docs/TEST_CHECKLIST.md](docs/TEST_CHECKLIST.md): safety and verification for each phase
