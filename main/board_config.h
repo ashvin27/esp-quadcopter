@@ -3,7 +3,7 @@
 #include "driver/gpio.h"
 
 // These are GPIO numbers, not physical module or carrier-board pin numbers.
-#define MOTOR_FRONT_LEFT_GPIO  GPIO_NUM_19
+#define MOTOR_FRONT_LEFT_GPIO  GPIO_NUM_18  // was 19 until 2027-01-01; either pin works
 #define MOTOR_FRONT_RIGHT_GPIO GPIO_NUM_26
 #define MOTOR_REAR_RIGHT_GPIO  GPIO_NUM_27
 #define MOTOR_REAR_LEFT_GPIO   GPIO_NUM_14
@@ -41,4 +41,7 @@
 #define MOTOR_TEST_LIMIT 0.15f
 
 #define TELEMETRY_PERIOD_MS 100
+// Longest a single send may block the web server (default is 5 s), so a dead
+// phone socket can't stall page loads.
+#define WEB_SEND_TIMEOUT_S  1
 #define WS_MAX_FRAME_BYTES  256

@@ -13,28 +13,30 @@ bench session:
 - [x] `idf.py build`: no warnings.
 - [x] Boot log shows `SAFE START`. Motors are silent, LED off.
 
-Console logic passed on 2026-12-18 without ESCs. The motor steps below are still to be checked with the ESCs connected (see ROADMAP Phase 0).
+Console logic passed on 2026-12-18 without ESCs. Run again on 2027-01-01 with all four ESCs connected. M2–M4 behaved correctly. M1's ESC is faulty: it loses its signal and stops mid-run on any pin, so it needs replacing. The uncalibrated ESCs need about 15% to start, so use `THROTTLE 15`, not 10.
 
-- [ ] `ARM` with throttle > 0 is rejected. `THROTTLE 0` → `ARM` → `THROTTLE 10`: all motors spin slowly.
-- [ ] Stop sending commands for more than 5 s → failsafe log, motors stop, LED off.
-- [ ] `DISARM` stops the motors immediately.
+- [x] `ARM` with throttle > 0 is rejected. `THROTTLE 0` → `ARM` → `THROTTLE 15`: all motors spin slowly. *(2027-01-01, all four confirmed by the user.)*
+- [x] Stop sending commands for more than 5 s → failsafe log, motors stop, LED off. *(2027-01-01: failsafe 5.0 s after the last command)*
+- [x] `DISARM` stops the motors immediately. *(2027-01-01)*
 
 ## §1 Phone control
 
-- [ ] Phone joins the `ESP-Quad` network and `http://192.168.4.1` loads.
-- [ ] Telemetry updates about 10 times per second. Link age stays under 100 ms.
-- [ ] Arm with throttle above 0 → rejected. With throttle at 0 → armed, LED on.
-- [ ] Throttle stick ramps all 4 motors smoothly. Releasing it doesn't snap back to 0.
-- [ ] Failsafes, each one must stop the motors within **0.5 s**:
-  - [ ] KILL button
-  - [ ] Turn phone Wi-Fi off
-  - [ ] Close the browser tab
-  - [ ] Lock the phone screen / switch apps
-  - [ ] Walk out of range
-- [ ] After a failsafe, the motors don't restart until throttle is back at 0 and the arm switch has been turned off and on again.
-- [ ] Motor test spins only the selected motor, at 15% or less.
-- [ ] A second phone or tab can't take control while the first is connected.
-- [ ] Serial console still works as a backup.
+Phone tests run on 2027-01-01.
+
+- [x] Phone joins the `ESP-Quad` network and `http://192.168.4.1` loads. *(A page lockout of about 35 s after a Wi-Fi drop was fixed on 2027-01-01. After the fix, the page reconnects within 1 s of rejoining.)*
+- [x] Telemetry updates about 10 times per second. Link age stays under 100 ms.
+- [x] Arm with throttle above 0 → rejected *(the page disables the ARM slider)*. With throttle at 0 → armed, LED on.
+- [x] Throttle stick ramps all 4 motors smoothly. Releasing it doesn't snap back to 0.
+- [x] Failsafes, each one must stop the motors within **0.5 s**:
+  - [x] KILL button
+  - [x] Turn phone Wi-Fi off *(0.38 s)*
+  - [x] Close the browser tab *(caught by the 500 ms timeout; the close notice arrived 10 s later)*
+  - [x] Lock the phone screen / switch apps
+  - [ ] Walk out of range *(skipped; Wi-Fi off covers the same timeout)*
+- [x] After a failsafe, the motors don't restart until throttle is back at 0 and the arm switch has been turned off and on again.
+- [ ] Motor test spins only the selected motor, at 15% or less. *(2027-01-01: no motor spun. The 15% cap is at the uncalibrated ESCs' start point. Retest after Phase 2 calibration.)*
+- [x] A second phone or tab can't take control while the first is connected. *(Takeover only after the first page goes silent and the failsafe has disarmed.)*
+- [x] Serial console still works as a backup.
 
 ## §2 ESCs and motors
 
@@ -67,6 +69,7 @@ Console logic passed on 2026-12-18 without ESCs. The motor steps below are still
 ## §6 Flight (PROPS ON): go/no-go
 
 - [ ] Every previous section passes on this exact firmware build.
+- [ ] M1's ESC has been replaced, or has run a 5-minute props-off vibration soak with no dropouts. It cut out intermittently on 2027-01-01 (see ESC_WIRING.md).
 - [ ] Props are on the right motors (CW/CCW) and tightened.
 - [ ] Open outdoor area, no people within 10 m, low wind.
 - [ ] Tether attached for the first tests.

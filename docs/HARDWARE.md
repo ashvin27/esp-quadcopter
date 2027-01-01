@@ -18,7 +18,7 @@
 
 | Function | GPIO | Phase | Notes |
 | --- | ---: | --- | --- |
-| ESC M1 front-left (CW) | 19 | ✅ | LEDC ch0 |
+| ESC M1 front-left (CW) | 18 | ✅ | LEDC ch0. Moved from GPIO 19 on 2027-01-01 while chasing dropouts (the fault turned out to be the ESC, not the pin) |
 | ESC M2 front-right (CCW) | 26 | ✅ | LEDC ch1 |
 | ESC M3 rear-right (CW) | 27 | ✅ | LEDC ch2 |
 | ESC M4 rear-left (CCW) | 14 | ✅ | LEDC ch3. Strapping-adjacent; outputs briefly at boot, but ESCs ignore it |

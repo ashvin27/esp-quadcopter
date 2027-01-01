@@ -43,6 +43,7 @@ static uint32_t pilot_ip;      // IPv4 of the pilot (network byte order), 0 if u
 static bool pilot_prev_arm;    // Last arm switch level seen from the pilot.
 static bool pilot_has_seq;
 static double pilot_last_seq;
+static bool telemetry_pending; // A telemetry_work item is queued and not yet run.
 
 // Only used from the httpd task (WebSocket handler and queued telemetry work).
 static const char *warn_text = "";
@@ -325,6 +326,7 @@ static void telemetry_work(void *arg)
     (void)arg;
     portENTER_CRITICAL(&pilot_lock);
     const int fd = pilot_fd;
+    telemetry_pending = false;
     portEXIT_CRITICAL(&pilot_lock);
     if (fd == NO_PILOT ||
         httpd_ws_get_fd_info(server, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
@@ -345,6 +347,13 @@ static void telemetry_work(void *arg)
     flight_telemetry_t telemetry;
     flight_state_get_telemetry(now_us, &telemetry);
 
+    // A silent pilot is hidden or gone. Sending to a dead socket fills its
+    // buffer and then blocks this (single) httpd task, so page loads stall.
+    // A hidden page gets telemetry again as soon as it starts sending.
+    if (telemetry.phone_link_age_ms > LINK_TIMEOUT_MS) {
+        return;
+    }
+
     char json[256];
     const int length = snprintf(
         json, sizeof(json),
@@ -364,7 +373,11 @@ static void telemetry_work(void *arg)
         .payload = (uint8_t *)json,
         .len = (size_t)length,
     };
-    httpd_ws_send_frame_async(server, fd, &frame);
+    if (httpd_ws_send_frame_async(server, fd, &frame) != ESP_OK) {
+        // close_fn (session_closed) clears the pilot and fails safe.
+        ESP_LOGW(TAG, "Telemetry send failed, closing pilot fd %d", fd);
+        httpd_sess_trigger_close(server, fd);
+    }
 }
 
 static void telemetry_task(void *context)
@@ -372,12 +385,17 @@ static void telemetry_task(void *context)
     (void)context;
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(TELEMETRY_PERIOD_MS));
+        // Queue at most one item, so a slow send can't build a backlog.
         portENTER_CRITICAL(&pilot_lock);
-        const bool has_pilot = pilot_fd != NO_PILOT;
+        const bool queue = pilot_fd != NO_PILOT && !telemetry_pending;
+        if (queue) {
+            telemetry_pending = true;
+        }
         portEXIT_CRITICAL(&pilot_lock);
-        if (has_pilot) {
-            // Runs telemetry_work in the httpd task, so sends never overlap.
-            httpd_queue_work(server, telemetry_work, NULL);
+        if (queue && httpd_queue_work(server, telemetry_work, NULL) != ESP_OK) {
+            portENTER_CRITICAL(&pilot_lock);
+            telemetry_pending = false;
+            portEXIT_CRITICAL(&pilot_lock);
         }
     }
 }
@@ -470,6 +488,7 @@ static esp_err_t start_web_server(void)
     config.stack_size = 6144;
     config.lru_purge_enable = true;
     config.close_fn = session_closed;
+    config.send_wait_timeout = WEB_SEND_TIMEOUT_S;
     ESP_RETURN_ON_ERROR(httpd_start(&server, &config), TAG, "HTTP server");
 
     const httpd_uri_t index_uri = {
