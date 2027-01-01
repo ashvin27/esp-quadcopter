@@ -8,9 +8,9 @@ Each phase is implemented and hardware-tested before the next one starts.
 | Phase | Title | Props | Status |
 | --- | --- | --- | --- |
 | — | Bench scaffold + single-motor tests | off | ✅ |
-| 0 | Groundwork: safe shared state & arming | off | ⏳ |
-| 1 | Phone control on the bench ⭐ | off | ⏳ |
-| 2 | ESC calibration, motor direction, faster PWM | off | ☐ |
+| 0 | Groundwork: safe shared state & arming | off | ✅ |
+| 1 | Phone control on the bench ⭐ | off | ✅ |
+| 2 | ESC calibration, motor direction, faster PWM | off | ⏳ |
 | 3 | MPU6050 IMU + attitude estimate | off | ☐ |
 | 4 | Stabilisation: PID + mixer | off | ☐ |
 | 5 | Battery monitor & safety cutoffs | off | ☐ |
@@ -21,13 +21,13 @@ Each phase is implemented and hardware-tested before the next one starts.
 
 ## ✅ Completed: bench scaffold
 
-- [x] ESP-IDF project, LEDC 50 Hz PWM on GPIO 19/26/27/14, I²C bus on 21/22, status LED on 2.
+- [x] ESP-IDF project, LEDC 50 Hz PWM on GPIO 19/26/27/14 (M1 moved to GPIO 18 on 2027-01-01), I²C bus on 21/22, status LED on 2.
 - [x] Serial console (`ARM`, `DISARM`, `THROTTLE`, `STATUS`) with a 5 s command timeout.
 - [x] Every motor tested one at a time, and each one spins.
 
 ---
 
-## Phase 0 — Groundwork ⏳
+## Phase 0 — Groundwork ✅
 
 **Goal:** make the firmware safe to extend before adding Wi-Fi.
 
@@ -41,14 +41,16 @@ Code done. The disabled startup motor test was removed because it wrote motors o
 
 **Bench results (2026-12-18, no ESCs connected):** every console and arming check in TEST_CHECKLIST §0 passed over serial: arm rejected above 0 throttle, arm/throttle accepted, 5 s timeout → `FAILSAFE`, re-arm only at throttle 0, `DISARM`, 80% cap.
 
-**⚠️ Still to test with the ESCs and motors connected (props off):** this is the only thing left before Phase 0 is complete.
-- [ ] `THROTTLE 0` → `ARM` → `THROTTLE 10`: all four motors spin slowly, LED on.
-- [ ] Stop typing for more than 5 s: motors stop, LED off.
-- [ ] `ARM` → `THROTTLE 10` → `DISARM`: motors stop immediately.
+**Bench results (2027-01-01, ESCs and motors connected, props off):** confirmed by the user.
+- [x] `THROTTLE 0` → `ARM` → `THROTTLE 15`: all four motors spin slowly, LED on. *(The uncalibrated ESCs don't start at 10%.)*
+- [x] Stop typing for more than 5 s: motors stop, LED off.
+- [x] `ARM` → `THROTTLE 15` → `DISARM`: motors stop immediately.
+
+⚠️ M1's ESC dropped its signal repeatedly on 2027-01-01 (see ESC_WIRING.md) before it was reported working. Recheck M1 at the start of every bench session and before any props-on test.
 
 **Done when:** `idf.py build` has no warnings, and the serial console behaves exactly as before (TEST_CHECKLIST §0).
 
-## Phase 1 — Phone control on the bench ⭐ ⏳
+## Phase 1 — Phone control on the bench ⭐ ✅
 
 **Goal:** arm and drive all four motors from a phone browser, props off.
 
@@ -69,14 +71,19 @@ Code done. The disabled startup motor test was removed because it wrote motors o
 - [x] README: how to connect the phone.
 
 Code done (2026-12-18): `idf.py build` passes with no warnings in project code. Throttle `t` 0..1 is scaled by `BENCH_THROTTLE_LIMIT`, so full stick = 80%.
-**⚠️ Still to test on hardware (props off):** TEST_CHECKLIST §1.
+**Bench results (2027-01-01, props off):** the KILL button, Wi-Fi off (0.38 s), closing the tab and locking the screen all fail safe within 0.5 s. After a failsafe the quad stays disarmed until re-armed at throttle 0, a second tab can't take control, and the serial backup works.
+- [x] Fixed: after the phone dropped off Wi-Fi, the web server blocked for about 35 s sending telemetry to the dead socket. Telemetry now skips a silent pilot, only one telemetry frame is queued at a time, sends time out after `WEB_SEND_TIMEOUT_S`, and a failed send closes the socket. After the fix, the page reconnects within 1 s.
+
+The remaining checks were confirmed by the user on 2027-01-01: arm blocked with throttle > 0 (the page disables the ARM slider), LED on while armed, link age < 100 ms, smooth throttle ramp without snap-back.
+
+**Carried into Phase 2:** the motor test panel didn't spin any motor, because its 15% cap is at the uncalibrated ESCs' start point. Retest after ESC calibration.
 
 **Done when:** TEST_CHECKLIST §1 passes. Every failsafe trigger disarms within 0.5 s.
 
 ## Phase 2 — ESC calibration, motor direction, faster PWM ☐
 
 - [ ] ESC calibration mode from the phone (max → power the ESCs → min), with clear on-screen steps.
-- [ ] Confirm spin directions with the motor test: M1 CW, M2 CCW, M3 CW, M4 CCW. Swap two motor wires to fix any that are wrong.
+- [x] Confirm spin directions with the motor test: M1 CW, M2 CCW, M3 CW, M4 CCW. Swap two motor wires to fix any that are wrong. *(Done early, 2026-12-30: each ESC tested alone over the serial console at 15%. All four are correct and no wires were swapped. See ESC_WIRING.md.)*
 - [ ] Make `ESC_PWM_FREQUENCY_HZ` work at 400 Hz (check how `pulse_to_duty` scales). Test each ESC, and fall back to 50 Hz if one misbehaves.
 - [ ] Record the ESC model and protocol in HARDWARE.md.
 

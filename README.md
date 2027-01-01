@@ -18,7 +18,7 @@ the values below are **GPIO numbers**, not physical pin positions.
 
 | Function | GPIO | Purpose |
 | --- | ---: | --- |
-| ESC 1 / front-left | 19 | 50 Hz PWM; current one-motor test connection |
+| ESC 1 / front-left | 18 | 50 Hz PWM (moved from 19 on 2027-01-01) |
 | ESC 2 / front-right | 26 | PWM signal |
 | ESC 3 / rear-right | 27 | PWM signal |
 | ESC 4 / rear-left | 14 | PWM signal |
@@ -51,7 +51,7 @@ forward:
 
 | Motor | Position | GPIO | Rotation viewed from above |
 | --- | --- | ---: | --- |
-| M1 | Front-left | 19 | Clockwise (CW) |
+| M1 | Front-left | 18 | Clockwise (CW) |
 | M2 | Front-right | 26 | Counter-clockwise (CCW) |
 | M3 | Rear-right | 27 | Clockwise (CW) |
 | M4 | Rear-left | 14 | Counter-clockwise (CCW) |

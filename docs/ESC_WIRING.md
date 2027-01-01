@@ -9,10 +9,10 @@ How each ESC connects to the ESP32, the battery, and its motor. Pins must match
 
 | ESC | Position | Signal → GPIO | LEDC | Wired |
 | --- | --- | ---: | --- | --- |
-| M1 | Front-left, CW | 19 | ch0 | ✅ Signal + GND (2026-12-18); red BEC wire disconnected |
-| M2 | Front-right, CCW | 26 | ch1 | ☐ |
-| M3 | Rear-right, CW | 27 | ch2 | ☐ |
-| M4 | Rear-left, CCW | 14 | ch3 | ☐ |
+| M1 | Front-left, CW | 18 | ch0 | ⚠️ Working on GPIO 18 (2027-01-01, confirmed by the user), but this is the **original ESC with no repair**. It started working again by itself, so the fault is probably intermittent. Spins CW. ⚠️ History: this ESC (BEC 5V 2A, red wire removed) earlier lost its signal and stopped mid-run on GPIO 19, 26 and 18, beeping "no signal" (1 beep / 1–2 s). Watch it closely. If it drops out again, replace the ESC |
+| M2 | Front-right, CCW | 26 | ch1 | ✅ Signal + GND (2026-12-30); spins CCW ✅ at 15% (not at 10%, ESCs uncalibrated); ran the full Phase 0 sequence (2027-01-01) |
+| M3 | Rear-right, CW | 27 | ch2 | ✅ Signal + GND; spins CW ✅ at 15%; ran the full Phase 0 sequence on GPIO 27 (2027-01-01) |
+| M4 | Rear-left, CCW | 14 | ch3 | ✅ Signal + GND; spins CCW ✅ at 15%; ran the full Phase 0 sequence on GPIO 14 (2027-01-01) |
 
 ```text
           FRONT
