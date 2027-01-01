@@ -10,8 +10,8 @@ Each phase is implemented and hardware-tested before the next one starts.
 | — | Bench scaffold + single-motor tests | off | ✅ |
 | 0 | Groundwork: safe shared state & arming | off | ✅ |
 | 1 | Phone control on the bench ⭐ | off | ✅ |
-| 2 | ESC calibration, motor direction, faster PWM | off | ⏳ |
-| 3 | MPU6050 IMU + attitude estimate | off | ☐ |
+| 2 | ESC calibration, motor direction, faster PWM | off | ✅ |
+| 3 | MPU6050 IMU + attitude estimate | off | ⏳ |
 | 4 | Stabilisation: PID + mixer | off | ☐ |
 | 5 | Battery monitor & safety cutoffs | off | ☐ |
 | 6 | Tethered tuning → first hover | **on** | ☐ |
@@ -76,18 +76,21 @@ Code done (2026-12-18): `idf.py build` passes with no warnings in project code. 
 
 The remaining checks were confirmed by the user on 2027-01-01: arm blocked with throttle > 0 (the page disables the ARM slider), LED on while armed, link age < 100 ms, smooth throttle ramp without snap-back.
 
-**Carried into Phase 2:** the motor test panel didn't spin any motor, because its 15% cap is at the uncalibrated ESCs' start point. Retest after ESC calibration.
+**Carried into Phase 2:** the motor test panel didn't spin any motor, because its 15% cap is at the uncalibrated ESCs' start point. *(Fixed in Phase 2: at 400 Hz and after calibration, every motor starts well under the cap.)*
 
 **Done when:** TEST_CHECKLIST §1 passes. Every failsafe trigger disarms within 0.5 s.
 
-## Phase 2 — ESC calibration, motor direction, faster PWM ☐
+## Phase 2 — ESC calibration, motor direction, faster PWM ✅
 
-- [ ] ESC calibration mode from the phone (max → power the ESCs → min), with clear on-screen steps.
+- [x] ESC calibration mode from the phone (max → power the ESCs → min), with clear on-screen steps. *(`FLIGHT_STATE_ESC_CAL` with HIGH/LOW phases, phone only, refused once anything has armed since boot, 30 s HIGH timeout, link loss/KILL → min pulse. The ESC CAL button sits at the top of the page's centre column. The centre column now scrolls, because the old layout hid the button below the screen edge. Calibration run on 2027-01-01 at 400 Hz: MAX → SET MIN after 12.6 s → done, clean log.)*
 - [x] Confirm spin directions with the motor test: M1 CW, M2 CCW, M3 CW, M4 CCW. Swap two motor wires to fix any that are wrong. *(Done early, 2026-12-30: each ESC tested alone over the serial console at 15%. All four are correct and no wires were swapped. See ESC_WIRING.md.)*
-- [ ] Make `ESC_PWM_FREQUENCY_HZ` work at 400 Hz (check how `pulse_to_duty` scales). Test each ESC, and fall back to 50 Hz if one misbehaves.
-- [ ] Record the ESC model and protocol in HARDWARE.md.
+- [x] Make `ESC_PWM_FREQUENCY_HZ` work at 400 Hz (check how `pulse_to_duty` scales). Test each ESC, and fall back to 50 Hz if one misbehaves. *(`pulse_to_duty` scales with the frequency, rounds to the nearest count, and build-time asserts check the pulse fits the period. **400 Hz passed on all four ESCs on 2027-01-01**, props off: motors start at 6%, no cutouts, clean serial log.)*
+- [x] Record the ESC model and protocol in HARDWARE.md. *(Readytosky ESC-30A, servo PWM at 400 Hz.)*
 
 **Done when:** all ESCs map throttle the same way, directions are correct, and the final PWM rate is recorded.
+
+**Bench results (2027-01-01, props off), confirmed by the user:** after calibration, all four motors start at the same percentage. Directions are M1 CW, M2 CCW, M3 CW, M4 CCW. The final rate is 400 Hz.
+⚠️ Still open: the calibration guard checks in TEST_CHECKLIST §2 (throttle > 0, armed this boot, 30 s timeout, abort paths, serial `ARM` during calibration). They haven't been run. Run them before any props-on test (§6 requires every earlier section to pass).
 
 ## Phase 3 — MPU6050 IMU + attitude ☐
 

@@ -25,3 +25,9 @@ esp_err_t motor_controller_disarm(motor_controller_t *controller);
 esp_err_t motor_controller_write(motor_controller_t *controller,
                                  const float outputs[MOTOR_COUNT]);
 
+// ESC calibration only: every channel at the maximum (high) or minimum pulse,
+// bypassing the arming check and leaving the controller disarmed. The caller
+// (control_task in the ESC_CAL state) is responsible for the safety checks.
+esp_err_t motor_controller_write_calibration(motor_controller_t *controller,
+                                             bool high);
+

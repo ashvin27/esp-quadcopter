@@ -35,11 +35,13 @@ static void print_status(void)
 {
     flight_snapshot_t snapshot;
     read_snapshot(&snapshot);
-    printf("state=%s owner=%s failsafe=%s throttle=%.1f%% timeout=%dms\n",
+    printf("state=%s owner=%s failsafe=%s throttle=%.1f%% timeout=%dms%s%s\n",
            flight_state_name(snapshot.state),
            flight_state_source_name(snapshot.owner),
            flight_state_failsafe_name(snapshot.failsafe_reason),
-           snapshot.command.throttle * 100.0f, COMMAND_TIMEOUT_MS);
+           snapshot.command.throttle * 100.0f, COMMAND_TIMEOUT_MS,
+           snapshot.esc_cal_phase != FLIGHT_ESC_CAL_NONE ? " esc_cal=" : "",
+           flight_state_esc_cal_name(snapshot.esc_cal_phase));
 }
 
 static void handle_arm(void)
@@ -52,6 +54,8 @@ static void handle_arm(void)
     read_snapshot(&snapshot);
     if (snapshot.state == FLIGHT_STATE_ARMED) {
         printf("Already ARMED\n");
+    } else if (snapshot.state == FLIGHT_STATE_ESC_CAL) {
+        printf("Arm rejected: ESC calibration running (DISARM to abort)\n");
     } else {
         printf("Arm rejected: set THROTTLE 0 first\n");
     }
@@ -169,6 +173,32 @@ static void enter_output_failsafe(motor_controller_t *motors, const char *what,
     disarm_outputs(motors);
 }
 
+// Logs every ESC calibration step so the serial log records the procedure.
+static void log_esc_cal_change(flight_arming_state_t previous_state,
+                               flight_esc_cal_phase_t previous_phase,
+                               const flight_snapshot_t *snapshot)
+{
+    if (snapshot->esc_cal_phase == previous_phase) {
+        return;
+    }
+    if (snapshot->esc_cal_phase == FLIGHT_ESC_CAL_HIGH) {
+        ESP_LOGW(TAG, "ESC CAL: outputs at MAX (%d us). Plug in the battery, "
+                      "wait for the beeps, then confirm on the phone (%d s limit)",
+                 ESC_MAXIMUM_PULSE_US, ESC_CAL_HIGH_TIMEOUT_MS / 1000);
+    } else if (snapshot->esc_cal_phase == FLIGHT_ESC_CAL_LOW) {
+        ESP_LOGW(TAG, "ESC CAL: outputs at MIN (%d us). Wait for the "
+                      "confirmation beeps", ESC_MINIMUM_PULSE_US);
+    } else if (previous_state == FLIGHT_STATE_ESC_CAL &&
+               snapshot->state == FLIGHT_STATE_FAILSAFE) {
+        ESP_LOGW(TAG, "ESC CAL aborted (%s): outputs at MIN",
+                 flight_state_failsafe_name(snapshot->failsafe_reason));
+    } else if (previous_phase == FLIGHT_ESC_CAL_LOW) {
+        ESP_LOGW(TAG, "ESC CAL: done, outputs at MIN. Unplug the battery and reboot");
+    } else {
+        ESP_LOGW(TAG, "ESC CAL: stopped before the MIN step, outputs at MIN");
+    }
+}
+
 // The only task that calls motor_controller_*.
 static void control_task(void *context)
 {
@@ -184,6 +214,7 @@ static void control_task(void *context)
     TickType_t next_wake = xTaskGetTickCount();
     const TickType_t period = pdMS_TO_TICKS(1000 / CONTROL_LOOP_FREQUENCY_HZ);
     flight_arming_state_t previous_state = FLIGHT_STATE_DISARMED;
+    flight_esc_cal_phase_t previous_cal_phase = FLIGHT_ESC_CAL_NONE;
 
     while (true) {
         flight_snapshot_t snapshot;
@@ -196,7 +227,28 @@ static void control_task(void *context)
             ESP_LOGW(TAG, "Failsafe: %s, motors disarmed",
                      flight_state_failsafe_name(snapshot.failsafe_reason));
         }
+        log_esc_cal_change(previous_state, previous_cal_phase, &snapshot);
         previous_state = snapshot.state;
+        previous_cal_phase = snapshot.esc_cal_phase;
+
+        if (snapshot.state == FLIGHT_STATE_ESC_CAL) {
+            // Calibration: all channels at max (HIGH) or min (LOW). Pilot
+            // throttle and motor tests are ignored. Leaving ESC_CAL in any way
+            // lands in the normal path below, which writes minimum pulses.
+            const esp_err_t result = motor_controller_write_calibration(
+                &motors, snapshot.esc_cal_phase == FLIGHT_ESC_CAL_HIGH);
+            if (result != ESP_OK) {
+                enter_output_failsafe(&motors, "calibration write error", result);
+                previous_state = FLIGHT_STATE_FAILSAFE;
+                previous_cal_phase = FLIGHT_ESC_CAL_NONE;
+            }
+            flight_state_publish_outputs(motors.outputs);
+            // Fast blink (4 Hz) so calibration never looks like armed.
+            const TickType_t blink = pdMS_TO_TICKS(125);
+            gpio_set_level(STATUS_LED_GPIO, (xTaskGetTickCount() / blink) & 1U);
+            xTaskDelayUntil(&next_wake, period);
+            continue;
+        }
 
         if (snapshot.state == FLIGHT_STATE_ARMED) {
             if (!motors.armed &&

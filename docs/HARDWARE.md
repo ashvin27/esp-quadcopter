@@ -8,7 +8,7 @@
 | Frame | F450 (450 mm, X) | PDB built into the bottom plate |
 | Motors | 4× ~920–1000 kV brushless (2212 class) | 2 CW + 2 CCW props |
 | Propellers | 10×4.5 (1045), 2 CW + 2 CCW | **Remove for all bench work** |
-| ESCs | 4× 20–30 A | Type not confirmed; assume servo PWM. Record the model here in Phase 2 |
+| ESCs | 4× Readytosky ESC-30A | DC 5.5–12.6 V (2–3S), BEC 5 V/2 A. Servo-PWM input; firmware unknown |
 | Battery | 3S LiPo (11.1 V nominal, 12.6 V full), 2200–5000 mAh | XT60 |
 | IMU | MPU6050 (GY-521) | I²C address 0x68 |
 | 5 V supply | ESC BEC or a separate 5 V UBEC | Feeds the dev board's 5 V/VIN pin |
@@ -59,18 +59,32 @@ ESC-to-motor wires.
 
 ## ESC calibration procedure (Phase 2, props OFF)
 
-1. Battery unplugged. Flash the firmware, connect the phone, and choose **ESC calibrate**. The firmware outputs maximum pulse (2000 µs) on all channels.
-2. Plug in the battery. The ESCs beep to say they've seen maximum.
-3. Within about 2 s, confirm on the phone. The firmware drops to minimum pulse (1000 µs).
-4. The ESCs beep to confirm, and the range is stored. Unplug the battery and reboot normally.
+**Propellers removed.** Calibration outputs full throttle on all four ESCs until you
+confirm. If the battery is connected when it starts, every motor runs at full power.
 
-Follow your ESC's manual if its beep sequence is different.
+1. **Battery unplugged**, ESP32 powered from USB (red BEC wires disconnected). Reboot
+   the board (EN button). Calibration is refused once anything has been armed since
+   boot.
+2. Connect the phone, set throttle to 0, tap **ESC CAL…** (top of the centre column, next to the state), tick both checkboxes
+   and hold **START** for 2 s. The firmware outputs the maximum pulse (2000 µs) on all
+   channels. The LED blinks fast, and the serial log shows `ESC CAL: outputs at MAX`.
+3. Plug in the battery. The ESCs play their power-up tone, then beep twice to say
+   they've seen maximum.
+4. Within about 2 s of those beeps, tap **SET MIN**. The firmware drops to the
+   minimum pulse (1000 µs).
+5. The ESCs beep to confirm (usually one beep per cell, then a long beep), and the
+   range is stored. Tap **Done**, unplug the battery and reboot normally.
+
+If nobody taps SET MIN within `ESC_CAL_HIGH_TIMEOUT_MS` (30 s), the firmware drops
+to minimum by itself and enters FAILSAFE. KILL, serial `DISARM`, closing the page or
+losing Wi-Fi also drop to minimum at once. The beep sequence above is the usual
+one for this ESC type. Follow the Readytosky manual if yours is different.
 
 ## Recorded hardware details
 
 Fill these in as they're confirmed:
 
-- ESC model / firmware: _unknown_
-- Working PWM rate: 50 Hz (400 Hz to be tested in Phase 2)
+- ESC model / firmware: Readytosky ESC-30A, DC 5.5–12.6 V, BEC 5 V/2 A; firmware unknown
+- Working PWM rate: **400 Hz** (passed on all four ESCs on 2027-01-01, props off: no "no signal" beeps, motors start at 6%, no cutouts). 50 Hz is the fallback.
 - Motor model / kV: _
 - Battery capacity: _

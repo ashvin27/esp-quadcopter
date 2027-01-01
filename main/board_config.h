@@ -13,7 +13,11 @@
 #define STATUS_LED_GPIO  GPIO_NUM_2
 
 #define IMU_I2C_FREQUENCY_HZ 400000
-#define ESC_PWM_FREQUENCY_HZ  50
+// ESC servo-PWM rate. 400 Hz passed on all four Readytosky ESC-30A on
+// 2027-01-01 (TEST_CHECKLIST §2). If a replacement ESC won't arm, stutters or
+// drops out, go back to 50 Hz, which every servo-PWM ESC accepts.
+// motor_controller.c checks at build time that the pulse fits the period.
+#define ESC_PWM_FREQUENCY_HZ  400
 #define ESC_PWM_RESOLUTION     LEDC_TIMER_16_BIT
 #define ESC_MINIMUM_PULSE_US   1000
 #define ESC_MAXIMUM_PULSE_US   2000
@@ -39,6 +43,11 @@
 
 // Single-motor test from the phone, only while armed with throttle at 0.
 #define MOTOR_TEST_LIMIT 0.15f
+
+// ESC calibration (Phase 2): the longest the outputs may stay at the maximum
+// pulse waiting for the user to plug in the battery and confirm. After this
+// the firmware drops to the minimum pulse and enters FAILSAFE.
+#define ESC_CAL_HIGH_TIMEOUT_MS 30000
 
 #define TELEMETRY_PERIOD_MS 100
 // Longest a single send may block the web server (default is 5 s), so a dead

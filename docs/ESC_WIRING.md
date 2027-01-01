@@ -33,7 +33,11 @@ How each ESC connects to the ESP32, the battery, and its motor. Pins must match
   loop. Reconnect one red wire (or fit a UBEC) only for untethered flight.
 - Twist each signal wire with its ground wire.
 
-The firmware sends servo PWM at **50 Hz**, with pulses from **1000 µs (stop) to 2000 µs (full)**.
+ESCs: **Readytosky ESC-30A** (DC 5.5–12.6 V, BEC 5 V/2 A).
+
+The firmware sends servo PWM at `ESC_PWM_FREQUENCY_HZ` (**400 Hz**, tested on all four
+ESCs on 2027-01-01; 50 Hz is the fallback), with pulses from **1000 µs (stop) to 2000 µs (full)**. Calibrate the
+throttle range from the phone (HARDWARE.md, "ESC calibration procedure").
 
 ## 2. Power leads (thick red/black) → battery
 

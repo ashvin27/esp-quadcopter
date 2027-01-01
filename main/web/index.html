@@ -11,7 +11,7 @@
       -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; }
   html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
                font:14px/1.3 -apple-system, system-ui, sans-serif; overflow:hidden;
-               touch-action:none; overscroll-behavior:none; }
+               overscroll-behavior:none; }
   #app { display:grid; grid-template-columns:1fr minmax(240px, 1.1fr) 1fr;
          gap:8px; height:100%; padding:8px; }
   .pad { position:relative; background:var(--panel); border:1px solid var(--line);
@@ -26,11 +26,16 @@
   #left .cross::after { top:auto; bottom:10%; }
   .knob { position:absolute; width:56px; height:56px; margin:-28px 0 0 -28px;
           border-radius:50%; background:#555; border:2px solid #aaa; pointer-events:none; }
-  #center { display:flex; flex-direction:column; gap:6px; min-height:0; }
+  #center { display:flex; flex-direction:column; gap:6px; min-height:0; overflow-y:auto;
+            touch-action:pan-y; -webkit-overflow-scrolling:touch; }
+  #center > * { flex-shrink:0; }
+  #statusrow { display:flex; gap:6px; align-items:stretch; }
+  #statusrow #state { flex:1; }
   .box { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:6px 8px; }
   #state { font-size:22px; font-weight:700; text-align:center; padding:4px; border-radius:8px; }
   .s-DISARMED { background:#333; } .s-ARMED { background:var(--ok); }
   .s-FAILSAFE { background:var(--bad); } .s-OFFLINE { background:#444; color:var(--dim); }
+  .s-ESC_CAL { background:var(--warn); color:#000; }
   .row { display:flex; justify-content:space-between; gap:8px; font-size:12px; color:var(--dim); }
   .row b { color:var(--fg); font-weight:600; }
   #warn { min-height:16px; color:var(--warn); font-size:12px; text-align:center; }
@@ -59,6 +64,27 @@
   #spin.held { background:var(--warn); color:#000; }
   #spin:disabled, #motors button:disabled { opacity:.4; }
   #testval { width:100%; }
+  #calbtn { min-width:84px; padding:0 8px; border:1px solid var(--warn); border-radius:8px; background:#2a2a2a;
+            color:var(--warn); font-weight:600; }
+  #calbtn:disabled { opacity:.4; }
+  /* Hold-to-press controls must not start a scroll (that cancels the hold). */
+  #spin, #testval, #cal-start { touch-action:none; }
+  #cal { position:fixed; inset:0; display:none; flex-direction:column; gap:10px; padding:14px 18px;
+         background:#000f; z-index:15; overflow:auto; font-size:15px; }
+  #cal h2 { margin:0; font-size:20px; color:var(--warn); }
+  #cal .step { display:none; flex-direction:column; gap:10px; }
+  #cal .step.on { display:flex; }
+  #cal label { display:flex; gap:10px; align-items:center; font-size:16px; }
+  #cal input[type=checkbox] { width:24px; height:24px; }
+  #cal button { min-height:48px; border:0; border-radius:10px; font-size:18px; font-weight:700;
+                touch-action:manipulation; }
+  #cal .go { background:var(--warn); color:#000; } #cal .go:disabled { opacity:.35; }
+  #cal .go.held { filter:brightness(1.4); }
+  #cal .stop { background:var(--bad); color:#fff; }
+  #cal .plain { background:#333; color:var(--fg); }
+  #cal .big { font-size:28px; font-weight:800; text-align:center; }
+  #calmsg { min-height:18px; color:var(--warn); }
+  .calbtns { display:flex; gap:10px; } .calbtns button { flex:1; }
   #banner { position:fixed; inset:0; display:none; align-items:center; justify-content:center;
             background:#000d; font-size:20px; text-align:center; padding:24px; z-index:10; }
   #rotate { display:none; }
@@ -79,7 +105,10 @@
 
   <div id="center">
     <div class="box">
-      <div id="state" class="s-OFFLINE">OFFLINE</div>
+      <div id="statusrow">
+        <div id="state" class="s-OFFLINE">OFFLINE</div>
+        <button id="calbtn">ESC CAL…</button>
+      </div>
       <div class="row"><span>failsafe <b id="fs">-</b></span><span>owner <b id="owner">-</b></span></div>
       <div class="row"><span>link <b id="link">-</b></span><span>rate <b id="rate">-</b></span>
                        <span>telem <b id="telem">-</b></span></div>
@@ -112,6 +141,40 @@
     <div class="value"><span id="rollv">R 0</span><span id="pitchv">P 0</span></div>
   </div>
 </div>
+<div id="cal">
+  <h2>ESC calibration <span id="calstate"></span></h2>
+  <div id="calmsg"></div>
+  <div class="step" id="cal-prep">
+    <div>This sets the ESC throttle range. The firmware outputs <b>full throttle (2000 µs)</b>
+      until you tap SET MIN. If the battery is already plugged in, every motor will run at full power.</div>
+    <label><input type="checkbox" id="chk-props"> All propellers are removed</label>
+    <label><input type="checkbox" id="chk-batt"> Battery is UNPLUGGED (ESP32 powered from USB)</label>
+    <div class="calbtns">
+      <button class="plain" id="cal-cancel">Cancel</button>
+      <button class="go" id="cal-start" disabled>HOLD 2 s TO START</button>
+    </div>
+  </div>
+  <div class="step" id="cal-high">
+    <div class="big">OUTPUTS AT MAX</div>
+    <div>1. Plug in the battery now.<br>
+      2. The ESCs play their power-up tone, then beep twice (max stored).<br>
+      3. Within 2 s of those beeps, tap <b>SET MIN</b>.</div>
+    <div>Drops to min by itself in <b id="cal-left">-</b> s. Follow the ESC manual if its beeps differ.</div>
+    <div class="calbtns">
+      <button class="stop" id="cal-abort1">ABORT (KILL)</button>
+      <button class="go" id="cal-confirm">SET MIN</button>
+    </div>
+  </div>
+  <div class="step" id="cal-low">
+    <div class="big">OUTPUTS AT MIN</div>
+    <div>Wait for the confirmation beeps (usually one per cell, then a long beep).
+      Then tap <b>Done</b>, unplug the battery and press EN to reboot.</div>
+    <div class="calbtns">
+      <button class="stop" id="cal-abort2">ABORT (KILL)</button>
+      <button class="go" id="cal-done">Done</button>
+    </div>
+  </div>
+</div>
 <div id="banner"></div>
 <div id="rotate">Turn the phone sideways (landscape).</div>
 
@@ -127,6 +190,8 @@ const round3 = (v) => Math.round(v * 1000) / 1000;
 
 const ctl = { t: 0, r: 0, p: 0, y: 0, arm: false };
 const test = { motor: 1, value: 0.05, held: false };
+// ESC calibration panel. `step` is a one-shot command sent with the next packet.
+const cal = { open: false, step: null, phase: "", doneSent: false, holdTimer: null };
 let ws = null, seq = 0, busy = false, telem = null, telemAt = 0;
 
 // ---------------------------------------------------------------- sticks
@@ -199,14 +264,16 @@ arm.addEventListener("change", armRelease);
 arm.addEventListener("pointerup", armRelease);
 
 // ---------------------------------------------------------------- kill
-$("kill").addEventListener("pointerdown", (e) => {
-  e.preventDefault();
+function kill(e) {
+  if (e) e.preventDefault();
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ cmd: "kill" }));
   setArm(false);
   ctl.t = 0;
   test.held = false;
+  cal.step = null;
   render();
-});
+}
+$("kill").addEventListener("pointerdown", kill);
 
 // ---------------------------------------------------------------- motor test
 document.querySelectorAll("#motors button").forEach((b) => {
@@ -229,6 +296,40 @@ spin.addEventListener("pointerdown", (e) => {
 });
 spin.addEventListener("pointerup", spinOff);
 spin.addEventListener("pointercancel", spinOff);
+
+// ---------------------------------------------------------------- ESC calibration
+function calOpen() {
+  setArm(false); spinOff(); ctl.t = 0; ctl.y = 0; ctl.r = 0; ctl.p = 0;
+  $("chk-props").checked = false; $("chk-batt").checked = false;
+  cal.open = true; cal.step = null; cal.doneSent = false;
+  $("calmsg").textContent = "";
+  render();
+}
+function calClose() { cal.open = false; cal.step = null; calHoldCancel(); render(); }
+function calHoldCancel() {
+  if (cal.holdTimer) clearTimeout(cal.holdTimer);
+  cal.holdTimer = null; $("cal-start").classList.remove("held");
+}
+$("calbtn").addEventListener("click", () => { if (!$("calbtn").disabled) calOpen(); });
+$("cal-cancel").addEventListener("click", calClose);
+["chk-props", "chk-batt"].forEach((id) => $(id).addEventListener("change", render));
+const calStart = $("cal-start");
+calStart.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  if (calStart.disabled) return;
+  calStart.setPointerCapture(e.pointerId);
+  calStart.classList.add("held");
+  cal.holdTimer = setTimeout(() => {
+    cal.holdTimer = null; calStart.classList.remove("held");
+    cal.step = "start"; $("calmsg").textContent = "";
+  }, 2000);
+});
+calStart.addEventListener("pointerup", calHoldCancel);
+calStart.addEventListener("pointercancel", calHoldCancel);
+$("cal-confirm").addEventListener("pointerdown", (e) => { e.preventDefault(); cal.step = "confirm"; });
+$("cal-done").addEventListener("click", () => { cal.step = "done"; cal.doneSent = true; });
+$("cal-abort1").addEventListener("pointerdown", kill);
+$("cal-abort2").addEventListener("pointerdown", kill);
 
 // ---------------------------------------------------------------- link
 function connect() {
@@ -255,7 +356,10 @@ function connect() {
 function sendPacket() {
   if (!ws || ws.readyState !== WebSocket.OPEN || busy || document.hidden) return;
   const pkt = { seq: ++seq, t: ctl.t, r: ctl.r, p: ctl.p, y: ctl.y, arm: ctl.arm ? 1 : 0 };
-  if (test.held && ctl.t === 0) {
+  if (cal.open) {
+    pkt.t = 0; pkt.arm = 0;
+    if (cal.step) { pkt.cmd = "esc_calib"; pkt.step = cal.step; cal.step = null; }
+  } else if (test.held && ctl.t === 0) {
     pkt.cmd = "motor_test"; pkt.m = test.motor; pkt.v = round3(test.value);
   }
   ws.send(JSON.stringify(pkt));
@@ -303,6 +407,34 @@ function render() {
   spin.disabled = !testOk;
   if (!testOk && test.held) spinOff();
   document.querySelectorAll("#motors button").forEach((b) => { b.disabled = test.held; });
+
+  const calIdle = fresh && (state === "DISARMED" || state === "FAILSAFE");
+  $("calbtn").disabled = !(calIdle && telem.calok && ctl.t === 0 && !ctl.arm);
+  $("calbtn").textContent = fresh && !telem.calok && state !== "ESC_CAL"
+    ? "ESC CAL (reboot)" : "ESC CAL…";
+  renderCal(fresh, state);
+}
+
+function renderCal(fresh, state) {
+  $("cal").style.display = cal.open ? "flex" : "none";
+  if (!cal.open) return;
+  const phase = fresh && state === "ESC_CAL" ? telem.cal : "";
+  if (cal.phase && !phase) {
+    // Calibration ended: by Done, or by KILL / failsafe / timeout / link loss.
+    if (cal.doneSent) { cal.phase = ""; calClose(); return; }
+    $("calmsg").textContent = "Calibration stopped, outputs at MIN" +
+      (fresh && telem.fs !== "none" ? ": " + telem.fs : "") + ".";
+    $("chk-props").checked = false; $("chk-batt").checked = false;
+  }
+  cal.phase = phase;
+  $("calstate").textContent = fresh ? "· " + state : "· OFFLINE";
+  $("cal-prep").classList.toggle("on", phase === "");
+  $("cal-high").classList.toggle("on", phase === "high");
+  $("cal-low").classList.toggle("on", phase === "low");
+  if (phase === "high") $("cal-left").textContent = telem.cal_s;
+  if (fresh && telem.warn) $("calmsg").textContent = telem.warn;
+  calStart.disabled = !(fresh && telem.calok && $("chk-props").checked && $("chk-batt").checked);
+  if (calStart.disabled) calHoldCancel();
 }
 setInterval(render, 100);
 

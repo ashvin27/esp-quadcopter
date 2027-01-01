@@ -34,16 +34,36 @@ Phone tests run on 2027-01-01.
   - [x] Lock the phone screen / switch apps
   - [ ] Walk out of range *(skipped; Wi-Fi off covers the same timeout)*
 - [x] After a failsafe, the motors don't restart until throttle is back at 0 and the arm switch has been turned off and on again.
-- [ ] Motor test spins only the selected motor, at 15% or less. *(2027-01-01: no motor spun. The 15% cap is at the uncalibrated ESCs' start point. Retest after Phase 2 calibration.)*
+- [x] Motor test spins only the selected motor, at 15% or less. *(2027-01-01: no motor spun at first, because the 15% cap was at the uncalibrated ESCs' start point. Passed after Phase 2's switch to 400 Hz and calibration.)*
 - [x] A second phone or tab can't take control while the first is connected. *(Takeover only after the first page goes silent and the failsafe has disarmed.)*
 - [x] Serial console still works as a backup.
 
 ## §2 ESCs and motors
 
-- [ ] ESC calibration completed (beeps confirm).
-- [ ] All 4 motors start spinning at about the same throttle.
-- [ ] Directions: M1 CW, M2 CCW, M3 CW, M4 CCW (check with a strip of tape on the motor bell).
-- [ ] 400 Hz PWM: each ESC arms and runs smoothly. If not, note it and revert to 50 Hz.
+**Propellers removed.** ESP32 on USB, red BEC wires disconnected. Start each step from
+a fresh boot (EN button) unless it says otherwise.
+
+Calibration guards (battery **unplugged** for all of these). *(Not run yet, as of 2027-01-01.)*
+- [ ] Throttle above 0 → the ESC CAL button is disabled. *(The firmware also refuses `start` with throttle > 0.)*
+- [ ] Arm, then disarm, then try ESC CAL → the button reads "ESC CAL (reboot)", and the firmware refuses it.
+- [ ] Start calibration and wait 30 s → log `ESC CAL aborted (ESC calibration timeout)`, state FAILSAFE, LED stops blinking.
+- [ ] Start calibration, then each of: ABORT/KILL, serial `DISARM`, close the tab → outputs drop to MIN at once (`ESC CAL` line in the log).
+- [ ] While in ESC_CAL, the serial `ARM` is rejected.
+
+Calibration:
+- [x] Fresh boot, battery unplugged → start → plug in the battery → beeps → SET MIN → confirmation beeps → Done. Unplug the battery and reboot. Send the serial log. *(2027-01-01, 400 Hz: MAX at 19:07:35, MIN at 19:07:47, done at 19:07:54. No errors.)*
+
+After calibration (battery plugged in only for these runs):
+- [x] Motor test M1–M4 (Phase 1 retest): only the selected motor spins, at 15% or less. Record the lowest value at which each motor starts. *(All four start at the same percentage, confirmed by the user on 2027-01-01. It was 6% at 400 Hz before calibration.)*
+- [x] All 4 motors start spinning at about the same throttle on the throttle stick.
+- [x] Directions: M1 CW, M2 CCW, M3 CW, M4 CCW (check with a strip of tape on the motor bell).
+- [x] M1 runs for at least 2 minutes with no dropouts. *(400 Hz session on 2027-01-01: armed 2 min 9 s, no cutouts.)*
+
+400 Hz PWM. *(Run on 2027-01-01, before calibration, props off. Confirmed by the user; serial log clean: no failsafe, write error or reset.)*
+- [x] Set `ESC_PWM_FREQUENCY_HZ 400`, build, flash.
+- [x] Each ESC arms with no "no signal" beeps. Motor test: the lowest start value is **6%**, with no cutouts. *(At 50 Hz, uncalibrated, they needed about 15%.)*
+- [x] Throttle ramp on all four, then KILL. *(Armed 2 min 9 s, KILL logged at 18:55:54.)*
+- [x] 400 Hz kept. Final rate recorded in HARDWARE.md.
 
 ## §3 IMU
 

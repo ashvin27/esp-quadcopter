@@ -18,7 +18,7 @@ the values below are **GPIO numbers**, not physical pin positions.
 
 | Function | GPIO | Purpose |
 | --- | ---: | --- |
-| ESC 1 / front-left | 18 | 50 Hz PWM (moved from 19 on 2027-01-01) |
+| ESC 1 / front-left | 18 | 400 Hz PWM (moved from 19 on 2027-01-01) |
 | ESC 2 / front-right | 26 | PWM signal |
 | ESC 3 / rear-right | 27 | PWM signal |
 | ESC 4 / rear-left | 14 | PWM signal |
@@ -95,6 +95,9 @@ The ESP32 runs its own Wi-Fi network and serves the control page.
    back to disarm. **KILL** disarms at once.
 6. Motor test: arm with throttle at 0, pick M1–M4, set up to 15%, and hold the
    button.
+7. ESC calibration (once, with a freshly booted board and the battery
+   unplugged): tap **ESC CAL…** (top of the centre column, next to the state) and follow the steps on screen. See
+   [docs/HARDWARE.md](docs/HARDWARE.md#esc-calibration-procedure-phase-2-props-off).
 
 The motors stop within 0.5 s if the page stops sending (screen locked, tab
 closed, Wi-Fi off, out of range). After a failsafe, set throttle to 0 and slide

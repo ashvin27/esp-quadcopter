@@ -160,6 +160,60 @@ static bool read_number(const cJSON *root, const char *name, double low,
     return true;
 }
 
+typedef enum {
+    ESC_CAL_STEP_NONE = 0,
+    ESC_CAL_STEP_START,
+    ESC_CAL_STEP_CONFIRM,
+    ESC_CAL_STEP_DONE,
+} esc_cal_step_t;
+
+static esc_cal_step_t parse_esc_cal_step(const cJSON *root)
+{
+    const cJSON *step = cJSON_GetObjectItemCaseSensitive(root, "step");
+    if (!cJSON_IsString(step)) {
+        return ESC_CAL_STEP_NONE;
+    }
+    if (strcmp(step->valuestring, "start") == 0) {
+        return ESC_CAL_STEP_START;
+    }
+    if (strcmp(step->valuestring, "confirm") == 0) {
+        return ESC_CAL_STEP_CONFIRM;
+    }
+    if (strcmp(step->valuestring, "done") == 0) {
+        return ESC_CAL_STEP_DONE;
+    }
+    return ESC_CAL_STEP_NONE;
+}
+
+static void handle_esc_cal_step(esc_cal_step_t step)
+{
+    esp_err_t result;
+    switch (step) {
+    case ESC_CAL_STEP_START:
+        result = flight_state_request_esc_cal(FLIGHT_SOURCE_PHONE);
+        if (result == ESP_OK) {
+            ESP_LOGW(TAG, "ESC calibration started from phone");
+        } else if (result == ESP_ERR_NOT_ALLOWED) {
+            set_warning("calibration refused: motors armed this boot, reboot first");
+            ESP_LOGW(TAG, "ESC calibration refused: armed since boot");
+        } else {
+            set_warning("calibration refused: disarm and set throttle to 0");
+            ESP_LOGW(TAG, "ESC calibration refused: %s", esp_err_to_name(result));
+        }
+        break;
+    case ESC_CAL_STEP_CONFIRM:
+        if (flight_state_confirm_esc_cal(FLIGHT_SOURCE_PHONE) != ESP_OK) {
+            set_warning("no calibration waiting for SET MIN");
+        }
+        break;
+    case ESC_CAL_STEP_DONE:
+        flight_state_request_disarm(FLIGHT_SOURCE_PHONE);
+        break;
+    default:
+        break;
+    }
+}
+
 static void handle_pilot_packet(const cJSON *root)
 {
     const cJSON *cmd = cJSON_GetObjectItemCaseSensitive(root, "cmd");
@@ -193,7 +247,17 @@ static void handle_pilot_packet(const cJSON *root)
     command.pitch = (float)pitch;
     command.yaw = (float)yaw;
 
-    if (cmd_name != NULL) {
+    esc_cal_step_t cal_step = ESC_CAL_STEP_NONE;
+    if (cmd_name != NULL && strcmp(cmd_name, "esc_calib") == 0) {
+        cal_step = parse_esc_cal_step(root);
+        if (cal_step == ESC_CAL_STEP_NONE) {
+            return;
+        }
+        if (cal_step == ESC_CAL_STEP_START && command.throttle > ARM_THROTTLE_MAX) {
+            set_warning("calibration needs throttle at 0");
+            return;
+        }
+    } else if (cmd_name != NULL) {
         double motor;
         double value;
         if (strcmp(cmd_name, "motor_test") != 0 ||
@@ -246,12 +310,16 @@ static void handle_pilot_packet(const cJSON *root)
             flight_state_get_telemetry(esp_timer_get_time(), &telemetry);
             set_warning(telemetry.state == FLIGHT_STATE_ARMED
                             ? "arm refused: already armed by another link"
+                        : telemetry.state == FLIGHT_STATE_ESC_CAL
+                            ? "arm refused: ESC calibration running"
                             : "arm refused: throttle must be 0");
             ESP_LOGW(TAG, "Arm from phone refused");
         }
     } else if (!arm_on && previous) {
         flight_state_release_arm(FLIGHT_SOURCE_PHONE);
     }
+
+    handle_esc_cal_step(cal_step);
 }
 
 static esp_err_t ws_handler(httpd_req_t *req)
@@ -354,16 +422,20 @@ static void telemetry_work(void *arg)
         return;
     }
 
-    char json[256];
+    char json[384];
     const int length = snprintf(
         json, sizeof(json),
         "{\"state\":\"%s\",\"fs\":\"%s\",\"owner\":\"%s\",\"link_ms\":%" PRIu32
-        ",\"rate\":%" PRIu32 ",\"m\":[%.3f,%.3f,%.3f,%.3f],\"warn\":\"%s\"}",
+        ",\"rate\":%" PRIu32 ",\"m\":[%.3f,%.3f,%.3f,%.3f],\"cal\":\"%s\""
+        ",\"cal_s\":%" PRIu32 ",\"calok\":%d,\"warn\":\"%s\"}",
         flight_state_name(telemetry.state),
         flight_state_failsafe_name(telemetry.failsafe_reason),
         flight_state_source_name(telemetry.owner), telemetry.phone_link_age_ms,
         packet_rate, telemetry.outputs[0], telemetry.outputs[1],
-        telemetry.outputs[2], telemetry.outputs[3], warn_text);
+        telemetry.outputs[2], telemetry.outputs[3],
+        flight_state_esc_cal_name(telemetry.esc_cal_phase),
+        (telemetry.esc_cal_remaining_ms + 999U) / 1000U,
+        telemetry.esc_cal_allowed ? 1 : 0, warn_text);
     if (length <= 0 || length >= (int)sizeof(json)) {
         return;
     }
