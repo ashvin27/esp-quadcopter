@@ -71,6 +71,19 @@ This is the target design. Modules marked *(planned)* don't exist yet; see
 - Over serial, `ARM` is a one-shot request, so a fresh `ARM` at throttle 0 leaves `FAILSAFE`; `DISARM` returns to `DISARMED`. The failsafe forces throttle to 0.
 - The source of the last arm request is recorded (phone or serial). Only that source can send throttle while armed.
 
+### ESC calibration (`ESC_CAL`, Phase 2)
+
+```text
+ DISARMED / FAILSAFE ──esc_calib start──▶ ESC_CAL/HIGH ──confirm──▶ ESC_CAL/LOW ──done──▶ DISARMED
+  (phone only, throttle 0, link alive,      2000 µs all          1000 µs all
+   nothing armed since boot)                  │  link lost / WS closed / 30 s timeout → FAILSAFE
+                                              │  KILL / serial DISARM → DISARMED
+```
+
+- The phone owns the calibration, like arming. Arm requests are refused while it runs.
+- `control_task` calls `motor_controller_write_calibration()` in this state. The pilot throttle and motor tests are ignored. The LED blinks at 4 Hz.
+- The "nothing armed since boot" rule exists because a maximum pulse with the battery connected spins every motor at full power. After motors have run, the battery is probably connected.
+
 ## WebSocket protocol (v1, JSON)
 
 Phone → ESP32 (25–50 Hz):
@@ -84,17 +97,20 @@ Phone → ESP32 (25–50 Hz):
 - `"cmd":"kill"` is acted on immediately, before any other field is checked, and disarms whichever link is armed.
 - `"cmd":"motor_test"` is only accepted with `t` = 0 and only drives a motor while ARMED. The test lasts as long as packets keep carrying it (the page sends it while the button is held).
 - Only one WebSocket client is the pilot. Another client gets `{"busy":1}` and is closed, unless the current pilot has been silent for more than `LINK_TIMEOUT_MS`, in which case the new client takes over (and must still send arm 0→1 to arm).
-- Optional `"cmd"` field for one-off actions: `"kill"`, `"motor_test"` (+ `"m":1-4`, `"v":0..0.15`), `"calib_level"`, `"esc_calib"`, `"pid"` (+ gains).
+- Optional `"cmd"` field for one-off actions: `"kill"`, `"motor_test"` (+ `"m":1-4`, `"v":0..0.15`), `"esc_calib"` (+ `"step":"start"|"confirm"|"done"`), `"calib_level"`, `"pid"` (+ gains).
+- `"cmd":"esc_calib"` is sent once, in one otherwise normal and fully validated packet. `start` needs `t` = 0. `done` disarms.
 - Invalid JSON, values out of range or non-finite numbers → the packet is ignored and does **not** refresh the link timer.
 
 ESP32 → phone (10 Hz):
 
 ```json
 {"state": "ARMED", "fs": "none", "owner": "phone", "link_ms": 12, "rate": 40,
- "m": [0.10,0.10,0.10,0.10], "roll": 0.0, "pitch": 0.0, "vbat": 11.8, "warn": ""}
+ "m": [0.10,0.10,0.10,0.10], "cal": "", "cal_s": 0, "calok": 0,
+ "roll": 0.0, "pitch": 0.0, "vbat": 11.8, "warn": ""}
 ```
 
 - `fs` is the failsafe reason, `owner` the link that armed, `link_ms` the age of the last valid phone packet, `rate` valid packets per second.
+- `cal` is the ESC calibration phase (`""`, `"high"`, `"low"`), `cal_s` the seconds left before the HIGH timeout, `calok` 1 when a calibration start would be accepted by state (DISARMED/FAILSAFE and nothing armed since boot).
 - Telemetry is sent from the httpd task (`httpd_queue_work`), so it never overlaps with other sends.
 
 Fields appear as their phase lands (`roll`/`pitch` P3, `vbat` P5).
@@ -108,6 +124,7 @@ Fields appear as their phase lands (`roll`/`pitch` P3, `vbat` P5).
 | WebSocket closed | immediate | Disarm | 1 |
 | KILL button | immediate | Disarm | 1 |
 | Motor write error | immediate | Log + disarm | 0 |
+| ESC calibration left at max | 30 s (`ESC_CAL_HIGH_TIMEOUT_MS`) | Min pulse + FAILSAFE | 2 |
 | IMU missing / bad data | at arm or runtime | Refuse arm / disarm | 3 |
 | Tilt | > 60° | Disarm | 5 |
 | Battery critical | 3.3 V per cell, averaged | Land / disarm | 5 |

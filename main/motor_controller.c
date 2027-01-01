@@ -22,12 +22,25 @@ static const ledc_channel_t motor_channels[MOTOR_COUNT] = {
     LEDC_CHANNEL_3,
 };
 
+// The longest pulse must leave a gap before the next period starts
+// (2000 us of a 2500 us period at 400 Hz).
+#define ESC_MINIMUM_LOW_TIME_US 100
+_Static_assert(ESC_MAXIMUM_PULSE_US + ESC_MINIMUM_LOW_TIME_US <=
+                   1000000 / ESC_PWM_FREQUENCY_HZ,
+               "ESC_MAXIMUM_PULSE_US does not fit in the PWM period");
+// The LEDC timer runs from the 80 MHz APB clock; it needs frequency x 2^bits
+// at or below that (400 Hz x 65536 = 26.2 MHz).
+_Static_assert((1ULL << ESC_PWM_RESOLUTION) * ESC_PWM_FREQUENCY_HZ <= 80000000ULL,
+               "PWM frequency too high for ESC_PWM_RESOLUTION");
+
+// Pulse width -> LEDC duty count, rounded to the nearest count. One count is
+// about 0.76 us at 50 Hz and 0.04 us at 400 Hz (16-bit).
 static uint32_t pulse_to_duty(uint16_t pulse_us)
 {
-    const uint32_t maximum_duty = (1UL << ESC_PWM_RESOLUTION) - 1UL;
+    const uint64_t period_counts = 1ULL << ESC_PWM_RESOLUTION;
     const uint64_t scaled =
-        (uint64_t)pulse_us * maximum_duty * ESC_PWM_FREQUENCY_HZ;
-    return (uint32_t)(scaled / 1000000ULL);
+        (uint64_t)pulse_us * period_counts * ESC_PWM_FREQUENCY_HZ;
+    return (uint32_t)((scaled + 500000ULL) / 1000000ULL);
 }
 
 static float clamp_output(float value)
@@ -106,6 +119,23 @@ esp_err_t motor_controller_disarm(motor_controller_t *controller)
     memset(controller->outputs, 0, sizeof(controller->outputs));
     for (size_t index = 0; index < MOTOR_COUNT; ++index) {
         ESP_RETURN_ON_ERROR(write_channel(index, 0.0f), "motors", "disarm");
+    }
+    return ESP_OK;
+}
+
+esp_err_t motor_controller_write_calibration(motor_controller_t *controller,
+                                             bool high)
+{
+    if (controller == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    controller->armed = false;
+    const float level = high ? 1.0f : 0.0f;
+    for (size_t index = 0; index < MOTOR_COUNT; ++index) {
+        controller->outputs[index] = level;
+        ESP_RETURN_ON_ERROR(write_channel(index, level), "motors",
+                            "calibration output");
     }
     return ESP_OK;
 }
